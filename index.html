@@ -105,7 +105,7 @@ document.addEventListener('click',function(event){
 <meta name="theme-color" content="#1e293b">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%231e3a8a'/%3E%3Cstop offset='100%25' stop-color='%232563eb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='192' height='192' rx='40' fill='url(%23g)'/%3E%3Ctext x='96' y='88' font-family='sans-serif' font-size='56' font-weight='900' fill='%23fff' text-anchor='middle'%3EM2%3C/text%3E%3Ctext x='96' y='138' font-family='sans-serif' font-size='28' font-weight='800' fill='%2393c5fd' text-anchor='middle'%3E%E5%8D%98%E8%AA%9E%E5%B8%B3%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22%E3%83%9E%E3%83%BC%E3%82%B1%E6%A4%9C%E5%AE%9A2%E7%B4%9A%20%E3%83%9E%E3%82%B9%E3%82%BF%E3%83%BC%E5%8D%98%E8%AA%9E%E5%B8%B3%22%2C%22short_name%22%3A%22%E3%83%9E%E3%83%BC%E3%82%B12%E7%B4%9A%22%2C%22start_url%22%3A%22./%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f1f5f9%22%2C%22theme_color%22%3A%22%231e293b%22%2C%22icons%22%3A%5B%7B%22src%22%3A%22data%3Aimage/svg%2Bxml%2C%253Csvg%20xmlns%3D'http%3A//www.w3.org/2000/svg'%20viewBox%3D'0%200%20192%20192'%253E%253Crect%20width%3D'192'%20height%3D'192'%20rx%3D'40'%20fill%3D'%25232563eb'/%253E%253Ctext%20x%3D'96'%20y%3D'116'%20font-family%3D'sans-serif'%20font-size%3D'72'%20font-weight%3D'900'%20fill%3D'%2523fff'%20text-anchor%3D'middle'%253EM2%253C/text%253E%253C/svg%253E%22%2C%22sizes%22%3A%22192x192%22%2C%22type%22%3A%22image/svg%2Bxml%22%2C%22purpose%22%3A%22any%22%7D%5D%7D">
-<title>マーケ検定2級 マスター単語帳 v11.8</title>
+<title>マーケ検定2級 マスター単語帳 v11.9</title>
 <style>
 /* ============================================================
    Design Tokens & Reset
@@ -809,7 +809,7 @@ html, body {
 <div class="app-shell">
   <header class="topbar">
     <div class="topbar-left">
-      <button id="verBadge" class="ver-badge" data-action="openDeploy" title="GitHub反映 &amp; 診断">v11.8</button>
+      <button id="verBadge" class="ver-badge" data-action="openDeploy" title="GitHub反映 &amp; 診断">v11.9</button>
       <div class="topbar-title">マーケ検定2級 マスター単語帳</div>
     </div>
     <button id="syncPill" class="sync-pill" data-action="syncPill">🔄 接続準備中</button>
@@ -848,7 +848,7 @@ html, body {
   // ============================================================
   // 1. CONSTANTS, HARDCODED GAS URL & FALLBACK CARDS
   // ============================================================
-  const APP_VERSION = 'v11.8';
+  const APP_VERSION = 'v11.9';
   const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbyZY2oU6XamI4LzxY8B97XBk5tHymh4Juj28ENCgKF7XgJk4ZLrF8zckHS_RX3F6wzQfg/exec';
   const CONFIG_KEY = 'mk2_config_v1';
   const CACHE_KEY = 'mk2_cache_v1';
@@ -1994,25 +1994,23 @@ function doPost(e) {
     app.pending.logs.push({ logged_at: p.updated_at, card_id: cardId, mode, result: res });
   }
 
-  function buildOxQuestion(card, variantIdx) {
-    const hasSheetOx = !!(card.ox_question && card.ox_question.trim().length > 4);
-    const ansTrim = (card.ox_answer || '').trim();
-    const sheetIsTrue = /^[◯○]/.test(ansTrim);
-    const sheetIsFalse = /^[✕×]/.test(ansTrim);
-
-    const useDefVariant = !hasSheetOx || (variantIdx % 2 === 1 && sheetIsFalse);
-    if (useDefVariant) {
-      const cleanTerm = card.term.replace(/とは$|は？$/g, '');
-      const stmt = (variantIdx % 4 === 3 && card.example)
-        ? `【${cleanTerm}】\n${card.meaning}\n（たとえば「${card.example}」などが該当する）`
-        : `【${cleanTerm}】について、次の記述は正しい。\n「${card.meaning}」`;
-      return { isTrue: true, statement: stmt, explanation: `◯ 正しい記述です。${card.meaning}` };
+  function buildOxQuestion(card) {
+    const sheetOx = (card.ox_question || '').trim();
+    if (sheetOx.length > 0) {
+      const ansTrim = (card.ox_answer || '').trim();
+      const isTrue = /^[◯○〇O]/i.test(ansTrim);
+      return {
+        isTrue,
+        statement: sheetOx,
+        explanation: ansTrim || `${isTrue ? '◯ ' : '✕ '}${card.meaning}`
+      };
     }
-    const isTrue = sheetIsTrue ? true : false;
+    // シートの ox_question が空欄のカードのみ定義からフォールバック生成
+    const cleanTerm = card.term.replace(/とは$|は？$/g, '');
     return {
-      isTrue,
-      statement: card.ox_question,
-      explanation: card.ox_answer || `${isTrue ? '◯ ' : '✕ '}${card.meaning}`
+      isTrue: true,
+      statement: `【${cleanTerm}】について、次の記述は正しい。\n「${card.meaning}」`,
+      explanation: `◯ 正しい記述です。${card.meaning}`
     };
   }
 
@@ -2135,7 +2133,7 @@ function doPost(e) {
     s.pickedIdx = null;
     s.lastResultOk = null;
     const vIdx = app.attemptSeed + s.index + (getProg(card.card_id).ng_count || 0);
-    s.currentQ = mode === 'ox' ? buildOxQuestion(card, vIdx) : mode === 'choice2' ? buildChoice2Question(card, vIdx) : null;
+    s.currentQ = mode === 'ox' ? buildOxQuestion(card) : mode === 'choice2' ? buildChoice2Question(card, vIdx) : null;
   }
 
   function startMix15() {
