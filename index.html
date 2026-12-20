@@ -105,7 +105,7 @@ document.addEventListener('click',function(event){
 <meta name="theme-color" content="#1e293b">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%231e3a8a'/%3E%3Cstop offset='100%25' stop-color='%232563eb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='192' height='192' rx='40' fill='url(%23g)'/%3E%3Ctext x='96' y='88' font-family='sans-serif' font-size='56' font-weight='900' fill='%23fff' text-anchor='middle'%3EM2%3C/text%3E%3Ctext x='96' y='138' font-family='sans-serif' font-size='28' font-weight='800' fill='%2393c5fd' text-anchor='middle'%3E%E5%8D%98%E8%AA%9E%E5%B8%B3%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22%E3%83%9E%E3%83%BC%E3%82%B1%E6%A4%9C%E5%AE%9A2%E7%B4%9A%20%E3%83%9E%E3%82%B9%E3%82%BF%E3%83%BC%E5%8D%98%E8%AA%9E%E5%B8%B3%22%2C%22short_name%22%3A%22%E3%83%9E%E3%83%BC%E3%82%B12%E7%B4%9A%22%2C%22start_url%22%3A%22./%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f1f5f9%22%2C%22theme_color%22%3A%22%231e293b%22%2C%22icons%22%3A%5B%7B%22src%22%3A%22data%3Aimage/svg%2Bxml%2C%253Csvg%20xmlns%3D'http%3A//www.w3.org/2000/svg'%20viewBox%3D'0%200%20192%20192'%253E%253Crect%20width%3D'192'%20height%3D'192'%20rx%3D'40'%20fill%3D'%25232563eb'/%253E%253Ctext%20x%3D'96'%20y%3D'116'%20font-family%3D'sans-serif'%20font-size%3D'72'%20font-weight%3D'900'%20fill%3D'%2523fff'%20text-anchor%3D'middle'%253EM2%253C/text%253E%253C/svg%253E%22%2C%22sizes%22%3A%22192x192%22%2C%22type%22%3A%22image/svg%2Bxml%22%2C%22purpose%22%3A%22any%22%7D%5D%7D">
-<title>マーケ検定2級 マスター単語帳 v11.7</title>
+<title>マーケ検定2級 マスター単語帳 v11.8</title>
 <style>
 /* ============================================================
    Design Tokens & Reset
@@ -809,7 +809,7 @@ html, body {
 <div class="app-shell">
   <header class="topbar">
     <div class="topbar-left">
-      <button id="verBadge" class="ver-badge" data-action="openDeploy" title="GitHub反映 &amp; 診断">v11.7</button>
+      <button id="verBadge" class="ver-badge" data-action="openDeploy" title="GitHub反映 &amp; 診断">v11.8</button>
       <div class="topbar-title">マーケ検定2級 マスター単語帳</div>
     </div>
     <button id="syncPill" class="sync-pill" data-action="syncPill">🔄 接続準備中</button>
@@ -848,7 +848,7 @@ html, body {
   // ============================================================
   // 1. CONSTANTS, HARDCODED GAS URL & FALLBACK CARDS
   // ============================================================
-  const APP_VERSION = 'v11.7';
+  const APP_VERSION = 'v11.8';
   const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbyZY2oU6XamI4LzxY8B97XBk5tHymh4Juj28ENCgKF7XgJk4ZLrF8zckHS_RX3F6wzQfg/exec';
   const CONFIG_KEY = 'mk2_config_v1';
   const CACHE_KEY = 'mk2_cache_v1';
@@ -1165,6 +1165,8 @@ function doPost(e) {
     pending: { progressIds: {}, checkpointKeys: {}, logs: [] },
     syncState: 'syncing',
     syncInFlight: false,
+    bootstrapInFlight: false,
+    lastBootstrapAt: 0,
     lastSyncedAt: '',
     lastSyncError: '',
     syncTimer: null,
@@ -1262,6 +1264,26 @@ function doPost(e) {
     app.index = { cardMap, cardIndexMap, volumes, volumeCounts, chapters, chapterMap };
   }
 
+  function syncActiveSessionCards() {
+    const s = app.session;
+    if (!s || !Array.isArray(s.cards) || !s.cards.length) return;
+    const currentCardId = s.cards[s.index]?.card_id;
+    const refreshed = s.cards
+      .map(c => app.index.cardMap.get(c.card_id))
+      .filter(Boolean);
+    if (!refreshed.length) return;
+    s.cards = refreshed;
+    if (currentCardId) {
+      const nextIdx = refreshed.findIndex(c => c.card_id === currentCardId);
+      s.index = nextIdx >= 0 ? nextIdx : Math.min(s.index, refreshed.length - 1);
+    } else {
+      s.index = Math.min(s.index, refreshed.length - 1);
+    }
+    if (!s.answered && !s.showResult) {
+      prepareCurrentQuestion();
+    }
+  }
+
   function applyLatestModeFromCheckpoints() {
     if (app.hasUserSelectedMode) return;
     let latestMode = null;
@@ -1293,6 +1315,14 @@ function doPost(e) {
   const nowIso = () => new Date().toISOString();
   const getChapterColor = chId => CHAPTER_COLORS[(Math.max(1, Number(chId) || 1) - 1) % CHAPTER_COLORS.length];
   const makeScopeKey = (mode, scope) => `${mode}__${scope}`;
+
+  function isLocalNewer(localIso, serverIso) {
+    const lt = Date.parse(localIso || '');
+    const st = Date.parse(serverIso || '');
+    if (Number.isNaN(lt)) return false;
+    if (Number.isNaN(st)) return true;
+    return lt > st;
+  }
 
   let toastTimer = null;
   function showToast(msg) {
@@ -1580,20 +1610,30 @@ function doPost(e) {
       if (showMsg) showToast('設定タブでGAS URLを登録してください');
       return false;
     }
-    if (getPendingCount() > 0) await flushPendingSync(false);
-    app.syncState = 'syncing';
-    updateSyncPill();
+    if (app.bootstrapInFlight) return false;
+    app.bootstrapInFlight = true;
     try {
+      if (getPendingCount() > 0) await flushPendingSync(false);
+      app.syncState = 'syncing';
+      updateSyncPill();
+
       const res = await gasGet('bootstrap');
       app.lastSkippedCount = Number(res.skippedCount) || 0;
       if (Array.isArray(res.cards) && res.cards.length > 0) {
         setCards(res.cards, { isSample: false });
       }
+
+      // 通信中にユーザーが解いた最新の進捗を巻き戻さないように安全マージ
       const prevProgress = app.progress;
       const serverProgressList = res.progress || [];
       const serverHasReviewCol = serverProgressList.some(p => Object.prototype.hasOwnProperty.call(p, 'review_flag'));
       const np = {};
       for (const p of serverProgressList) {
+        const lp = prevProgress[p.card_id];
+        if (lp && (app.pending.progressIds[p.card_id] || isLocalNewer(lp.updated_at, p.updated_at))) {
+          np[p.card_id] = { ...lp };
+          continue;
+        }
         const hasFlag = Object.prototype.hasOwnProperty.call(p, 'review_flag');
         np[p.card_id] = {
           card_id: p.card_id,
@@ -1603,20 +1643,26 @@ function doPost(e) {
           t2m_status: p.t2m_status || 'unseen',
           ng_count: Number(p.ng_count) || 0,
           updated_at: p.updated_at || '',
-          review_flag: hasFlag ? parseBoolFlag(p.review_flag) : Boolean(prevProgress[p.card_id]?.review_flag)
+          review_flag: hasFlag ? parseBoolFlag(p.review_flag) : Boolean(lp?.review_flag)
         };
       }
-      if (!serverHasReviewCol) {
-        for (const [cid, lp] of Object.entries(prevProgress)) {
-          if (lp?.review_flag && !np[cid]) {
-            np[cid] = { ...lp, review_flag: true };
-          }
+      // 未送信のローカル進捗や旧GAS時のローカル要復習フラグを保持
+      for (const [cid, lp] of Object.entries(prevProgress)) {
+        if (!np[cid] && (app.pending.progressIds[cid] || (!serverHasReviewCol && lp?.review_flag))) {
+          np[cid] = { ...lp };
         }
       }
       app.progress = np;
 
+      // チェックポイントも通信中のローカル更新を保護してマージ
+      const prevCps = app.checkpoints;
       const ncp = {};
       for (const cp of (res.checkpoints || [])) {
+        const lcp = prevCps[cp.scope_key];
+        if (lcp && (app.pending.checkpointKeys[cp.scope_key] || isLocalNewer(lcp.updated_at, cp.updated_at))) {
+          ncp[cp.scope_key] = { ...lcp };
+          continue;
+        }
         ncp[cp.scope_key] = {
           scope_key: cp.scope_key,
           mode: cp.mode,
@@ -1626,13 +1672,22 @@ function doPost(e) {
           updated_at: cp.updated_at || ''
         };
       }
+      for (const [key, lcp] of Object.entries(prevCps)) {
+        if (!ncp[key] && app.pending.checkpointKeys[key]) {
+          ncp[key] = { ...lcp };
+        }
+      }
       app.checkpoints = ncp;
       applyLatestModeFromCheckpoints();
 
+      // すでに開いている学習セッションのカード内容も最新データへ差し替え
+      syncActiveSessionCards();
+
       if (res.deployConfig) app.deployConfig = res.deployConfig;
+      app.lastBootstrapAt = Date.now();
       app.lastSyncedAt = res.serverTime || nowIso();
       app.lastSyncError = '';
-      app.syncState = 'synced';
+      app.syncState = getPendingCount() > 0 ? 'pending' : 'synced';
       saveCache();
       updateSyncPill();
       renderCurrentView();
@@ -1645,6 +1700,8 @@ function doPost(e) {
       renderCurrentView();
       if (showMsg) showToast(`読込エラー: ${app.lastSyncError}`);
       return false;
+    } finally {
+      app.bootstrapInFlight = false;
     }
   }
 
@@ -3107,8 +3164,13 @@ function doPost(e) {
   }
 
   window.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && app.config.gasUrl && getPendingCount() > 0) {
-      flushPendingSync(false);
+    if (!app.config.gasUrl) return;
+    if (document.visibilityState === 'hidden') {
+      if (getPendingCount() > 0) flushPendingSync(false);
+    } else if (document.visibilityState === 'visible') {
+      if (Date.now() - app.lastBootstrapAt > 30000) {
+        bootstrapFromCloud(false);
+      }
     }
   });
 })();
