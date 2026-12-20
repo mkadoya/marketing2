@@ -1,667 +1,100 @@
 <!DOCTYPE html>
-<html lang="ja"><head>
-<script data-gemini-client-app-runtime="true" data-bard-client-injected="true">(function() {
-  // Rate limit: cap messages per 1000ms window to avoid freezing parent window on infinite log loops
-  var MAX_MESSAGES_PER_SEC = 100;
-  var windowStart = Date.now();
-  var sentCount = 0;
-  function postToParent(msg) {
-    var now = Date.now();
-    if (now - windowStart >= 1000) {
-      windowStart = now;
-      sentCount = 0;
+<html lang="ja"><head><script>(function(){
+function slug(s){
+  try{return s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,'').replace(/\s+/g,'-');}
+  catch(e){return s.trim().toLowerCase().replace(/[^a-z0-9\s_-]/g,'').replace(/\s+/g,'-');}
+}
+function findHashTarget(hash){
+  if(!hash||hash==='#')return null;
+  var raw=hash.charAt(0)==='#'?hash.slice(1):hash;
+  var dec=raw;
+  try{dec=decodeURIComponent(raw);}catch(e){}
+  var el=document.getElementById(raw)||document.getElementById(dec);
+  if(el)return el;
+  try{
+    if(typeof CSS!=='undefined'&&CSS.escape){
+      el=document.querySelector('[name="'+CSS.escape(raw)+'"]')||
+         document.querySelector('[name="'+CSS.escape(dec)+'"]');
+    }else{
+      var named=document.getElementsByName(raw);
+      if(named&&named.length>0)return named[0];
     }
-    if (sentCount >= MAX_MESSAGES_PER_SEC) {
-      return;
-    }
-    sentCount++;
-    window.parent.postMessage(msg, '*');
-  }
-
-  // 1. Console & Error Interception
-  var originalConsoleLog = console.log;
-  var originalConsoleWarn = console.warn;
-  var originalConsoleError = console.error;
-
-  function stringifyArg(arg) {
-    if (arg instanceof Error) {
-      return arg.message || String(arg);
-    }
-    if (typeof arg === 'object' && arg !== null) {
-      try {
-        return JSON.stringify(arg);
-      } catch (e) {
-        return '[Circular Object]';
-      }
-    }
-    return String(arg);
-  }
-
-  function stringifyArgs(args) {
-    var parts = [];
-    for (var i = 0; i < args.length; i++) {
-      parts.push(stringifyArg(args[i]));
-    }
-    return parts.join(' ');
-  }
-
-  function getErrorDetails(err) {
-    if (err instanceof Error) {
-      return {
-        message: err.message || String(err),
-        name: err.name || 'Error',
-        stack: err.stack || null
-      };
-    }
-    try {
-      return {
-        message: typeof err === 'string' ? err : JSON.stringify(err),
-        name: 'UnknownErrorType',
-        stack: null
-      };
-    } catch (e) {
-      return {
-        message: String(err),
-        name: 'UnknownErrorType',
-        stack: null
-      };
+  }catch(e){}
+  if(el)return el;
+  var targetSlug=slug(dec);
+  if(targetSlug){
+    var headings=document.querySelectorAll('h1,h2,h3,h4,h5,h6');
+    for(var i=0;i<headings.length;i++){
+      if(slug(headings[i].textContent||'')===targetSlug)return headings[i];
     }
   }
-
-  console.log = function() {
-    var args = Array.prototype.slice.call(arguments);
-    var message = stringifyArgs(args);
-    postToParent({
-      type: 'log',
-      level: 'log',
-      message: message,
-      timestamp: Date.now()
-    });
-    if (originalConsoleLog) {
-      originalConsoleLog.apply(console, args);
+  return null;
+}
+function getInPageHash(a,href){
+  if(href.charAt(0)==='#')return href;
+  try{
+    var u=new URL(href,window.location.href);
+    if(u.hash&&u.origin===window.location.origin&&u.pathname===window.location.pathname){
+      return u.hash;
     }
-  };
-
-  console.warn = function() {
-    var args = Array.prototype.slice.call(arguments);
-    var message = stringifyArgs(args);
-    postToParent({
-      type: 'log',
-      level: 'warn',
-      message: message,
-      timestamp: Date.now()
-    });
-    if (originalConsoleWarn) {
-      originalConsoleWarn.apply(console, args);
-    }
-  };
-
-  console.error = function() {
-    var args = Array.prototype.slice.call(arguments);
-    var errArg = null;
-    for (var i = 0; i < args.length; i++) {
-      if (args[i] instanceof Error || (args[i] && typeof args[i] === 'object' && 'stack' in args[i])) {
-        errArg = args[i];
-        break;
-      }
-    }
-    var first = args[0];
-    var details = getErrorDetails(errArg || first);
-    var name = first instanceof Error ? getErrorDetails(first).name : 'ConsoleLoggedError';
-    var message = args.length > 1 ? stringifyArgs(args) : details.message;
-    postToParent({
-      type: 'error',
-      source: 'CONSOLE_ERROR',
-      message: message,
-      name: name,
-      stack: details.stack,
-      timestamp: Date.now()
-    });
-    if (originalConsoleError) {
-      originalConsoleError.apply(console, args);
-    }
-  };
-
-  window.addEventListener('error', function(event) {
-    var details = event.error ? getErrorDetails(event.error) : {
-      message: event.message || 'Script error',
-      name: 'GlobalError',
-      stack: null
-    };
-    postToParent({
-      type: 'error',
-      source: 'global',
-      message: details.message,
-      name: details.name,
-      stack: details.stack,
-      timestamp: Date.now()
-    });
-  });
-
-  window.addEventListener('unhandledrejection', function(event) {
-    var details = getErrorDetails(event.reason);
-    postToParent({
-      type: 'error',
-      source: 'unhandledrejection',
-      message: details.message || 'Unhandled Promise Rejection',
-      name: details.name || 'UnhandledRejection',
-      stack: details.stack,
-      timestamp: Date.now()
-    });
-  });
-
-  // 2. Prevent Scroll Chaining
-(function() {
-  if (window.__GEMINI_SCROLL_CHAINING_GUARD_INSTALLED__) {
-    return;
-  }
-  window.__GEMINI_SCROLL_CHAINING_GUARD_INSTALLED__ = true;
-
-  var SCROLL_KEYS = {
-    'ArrowUp': 1, 'ArrowDown': 1, 'ArrowLeft': 1, 'ArrowRight': 1,
-    ' ': 1, 'Spacebar': 1, 'PageUp': 1, 'PageDown': 1, 'Home': 1, 'End': 1
-  };
-  var HORIZONTAL_KEYS = { 'ArrowLeft': 1, 'ArrowRight': 1 };
-  var SPACE_KEYS = { ' ': 1, 'Spacebar': 1 };
-  var INTERACTIVE_SPACE_SELECTOR =
-    "button, a, summary, [role='button'], [role='checkbox'], [role='tab'], [role='switch'], [role='menuitem'], [role='option'], [role='radio'], [role='slider']";
-
-  function isTextEntryTarget(target) {
-    if (!target) return false;
-    var tagName = target.tagName;
-    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
-      tagName === 'SELECT' || target.isContentEditable === true;
-  }
-
-  function isInteractiveSpaceTarget(target) {
-    if (!target) return false;
-    var tagName = target.tagName;
-    if (tagName === 'BUTTON' || tagName === 'A' || tagName === 'SUMMARY') {
-      return true;
-    }
-    return typeof target.closest === 'function' && Boolean(target.closest(INTERACTIVE_SPACE_SELECTOR));
-  }
-
-  function canScroll(node, horizontal) {
-    var overflows = horizontal ? node.scrollWidth > node.clientWidth
-                               : node.scrollHeight > node.clientHeight;
-    if (!overflows) return false;
-    var style = window.getComputedStyle(node);
-    var overflow = horizontal ? style.overflowX : style.overflowY;
-    return overflow === 'auto' || overflow === 'scroll';
-  }
-
-  function hasScrollableAncestor(target, horizontal) {
-    var node = target;
-    while (node && node !== document.documentElement) {
-      if (canScroll(node, horizontal)) return true;
-      node = node.parentElement;
-    }
-    return false;
-  }
-
-  function rootCanScroll(horizontal) {
-    var scroller = document.scrollingElement || document.documentElement;
-    if (!scroller) return false;
-    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
-                      : scroller.scrollHeight > window.innerHeight + 1;
-  }
-
-  window.addEventListener('keydown', function(event) {
-    if (!SCROLL_KEYS[event.key]) return;
-    if (event.defaultPrevented) return;
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
-    if (isTextEntryTarget(event.target)) return;
-    if (SPACE_KEYS[event.key] && isInteractiveSpaceTarget(event.target)) return;
-
-    var horizontal = !!HORIZONTAL_KEYS[event.key];
-    if (rootCanScroll(horizontal)) return;
-    if (hasScrollableAncestor(event.target, horizontal)) return;
-
-    event.preventDefault();
-  }, { passive: false });
-})();
-})();</script>
-<script data-bard-client-injected="true">(function() {
-  if (typeof document === 'undefined' || typeof window === 'undefined') {
-    return;
-  }
-  var SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-  var PROTOCOL_RELATIVE_RE = /^\/\/[^/\s\\]/;
-
-  function postBlocked(href) {
-    if (window.parent && window.parent !== window) {
-      window.parent.postMessage(
-        {
-          type: 'blockedRelativeNavigation',
-          href: typeof href === 'string' ? href.slice(0, 200) : ''
-        },
-        '*'
-      );
-    }
-  }
-
-  function parseHttpUrl(raw) {
-    try {
-      var parsed = new URL(raw);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        return parsed;
-      }
-    } catch (err) {}
-    return null;
-  }
-
-  // SafeContentFrame runs on protocol 'blob:' with origin 'https://<hash>.scf.usercontent.goog'
-  // (or on 'https:' under unsafeDocumentWrite), so compare origin regardless of loc.protocol.
-  function isSameSandboxOriginHttpUrl(parsed) {
-    var loc = window.location;
-    return Boolean(loc && loc.origin && loc.origin !== 'null' && parsed.origin === loc.origin);
-  }
-
-  function isSameDocumentHashUrl(parsed) {
-    var loc = window.location;
-    if (!loc || !parsed.hash) {
-      return false;
-    }
-    return (
-      parsed.protocol === loc.protocol &&
-      parsed.origin === loc.origin &&
-      parsed.pathname === loc.pathname &&
-      parsed.search === loc.search
-    );
-  }
-
-  // Action-less forms and href="" resolve to the current blob: URL (plus a query string for GET),
-  // which cannot be re-fetched and lands on an error page instead of reloading the preview.
-  function isCurrentBlobDocumentUrl(parsed) {
-    var loc = window.location;
-    if (!loc || loc.protocol !== 'blob:' || parsed.protocol !== 'blob:') {
-      return false;
-    }
-    var currentHref = typeof loc.href === 'string' ? loc.href : '';
-    return parsed.href.split(/[?#]/)[0] === currentHref.split(/[?#]/)[0];
-  }
-
-  function getExternalBaseUrl() {
-    var baseEl = document.querySelector('base[href]');
-    if (!baseEl) {
-      return null;
-    }
-    var rawBase = (baseEl.getAttribute('href') || '').trim();
-    if (!rawBase) {
-      return null;
-    }
-    var candidate = PROTOCOL_RELATIVE_RE.test(rawBase) ? 'https:' + rawBase : rawBase;
-    var parsed = parseHttpUrl(candidate);
-    if (!parsed || isSameSandboxOriginHttpUrl(parsed)) {
-      return null;
-    }
-    return parsed;
-  }
-
-  function getTargetElement(target) {
-    if (!target) {
-      return null;
-    }
-    return target.nodeType === 1 ? target : target.parentElement || null;
-  }
-
-  function isPrimaryUnmodifiedClick(event) {
-    return (
-      (typeof event.button !== 'number' || event.button === 0) &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.shiftKey &&
-      !event.altKey
-    );
-  }
-
-  function openExternalUrl(url) {
-    if (typeof window.open === 'function') {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    }
-  }
-
-  function handleExternalOrSameOriginHttp(event, rawHref, parsed, targetAttr, forceOpenInNewTab) {
-    if (isSameDocumentHashUrl(parsed)) {
-      return;
-    }
-    if (isSameSandboxOriginHttpUrl(parsed)) {
-      event.preventDefault();
-      postBlocked(rawHref);
-      return;
-    }
-    if ((forceOpenInNewTab || targetAttr !== '_blank') && isPrimaryUnmodifiedClick(event)) {
-      event.preventDefault();
-      openExternalUrl(parsed.href);
-    }
-  }
-
-  // Bubble phase on window so guest SPA routers and document click listeners that call
-  // event.preventDefault() run before this fallback intercepts the navigation.
-  window.addEventListener('click', function(event) {
-    if (event.defaultPrevented) {
-      return;
-    }
-    var element = getTargetElement(event.target);
-    if (!element || typeof element.closest !== 'function') {
-      return;
-    }
-    var anchor = element.closest('a[href], area[href]');
-    if (!anchor || anchor.hasAttribute('download')) {
-      return;
-    }
-    var rawHref = (anchor.getAttribute('href') || '').trim();
-    // Empty href="" is a cross-document navigation to the current document (or <base href>), so it
-    // falls through to the external-base / blocked handling below instead of returning early.
-    if (rawHref.charAt(0) === '#') {
-      return;
-    }
-    var targetAttr = (anchor.getAttribute('target') || '').trim().toLowerCase();
-    var isBlob = Boolean(window.location && window.location.protocol === 'blob:');
-
-    if (PROTOCOL_RELATIVE_RE.test(rawHref)) {
-      var protoUrl = parseHttpUrl('https:' + rawHref);
-      if (protoUrl) {
-        handleExternalOrSameOriginHttp(event, rawHref, protoUrl, targetAttr, isBlob);
-      }
-      return;
-    }
-
-    if (SCHEME_RE.test(rawHref)) {
-      var scheme = rawHref.slice(0, rawHref.indexOf(':') + 1).toLowerCase();
-      if (scheme === 'file:') {
-        event.preventDefault();
-        postBlocked(rawHref);
-        return;
-      }
-      if (scheme !== 'http:' && scheme !== 'https:') {
-        return;
-      }
-      var httpUrl = parseHttpUrl(rawHref);
-      if (httpUrl) {
-        handleExternalOrSameOriginHttp(event, rawHref, httpUrl, targetAttr, false);
-      }
-      return;
-    }
-
-    var externalBase = getExternalBaseUrl();
-    if (externalBase) {
-      try {
-        var resolvedExternal = new URL(rawHref, externalBase.href);
-        if (resolvedExternal.protocol === 'http:' || resolvedExternal.protocol === 'https:') {
-          if (targetAttr !== '_blank' && isPrimaryUnmodifiedClick(event)) {
-            event.preventDefault();
-            openExternalUrl(resolvedExternal.href);
-          }
-          return;
-        }
-      } catch (err) {}
-    }
-
-    event.preventDefault();
-    postBlocked(rawHref);
-  });
-
-  // Bubble-phase submit fallback so relative/same-origin/actionless <form> submissions are blocked
-  // on browsers without Navigation API and on target="_blank" forms while preserving SPA onSubmit
-  // handlers that call event.preventDefault() and in-document method="dialog" forms.
-  window.addEventListener('submit', function(event) {
-    if (event.defaultPrevented) {
-      return;
-    }
-    var element = getTargetElement(event.target);
-    if (!element) {
-      return;
-    }
-    var form =
-      element.tagName && element.tagName.toUpperCase() === 'FORM'
-        ? element
-        : typeof element.closest === 'function'
-          ? element.closest('form')
-          : null;
-    if (!form || typeof form.getAttribute !== 'function') {
-      return;
-    }
-    var submitter = event.submitter;
-    var hasSubmitterMethod = Boolean(
-      submitter && typeof submitter.hasAttribute === 'function' && submitter.hasAttribute('formmethod')
-    );
-    var method = (
-      (hasSubmitterMethod ? submitter.getAttribute('formmethod') : form.getAttribute('method')) || ''
-    )
-      .trim()
-      .toLowerCase();
-    if (method === 'dialog') {
-      return;
-    }
-    var hasSubmitterAction = Boolean(
-      submitter && typeof submitter.hasAttribute === 'function' && submitter.hasAttribute('formaction')
-    );
-    var rawAction = (
-      (hasSubmitterAction ? submitter.getAttribute('formaction') : form.getAttribute('action')) || ''
-    ).trim();
-
-    if (PROTOCOL_RELATIVE_RE.test(rawAction)) {
-      var protoActionUrl = parseHttpUrl('https:' + rawAction);
-      if (protoActionUrl && isSameSandboxOriginHttpUrl(protoActionUrl)) {
-        event.preventDefault();
-        postBlocked(rawAction);
-      }
-      return;
-    }
-
-    if (SCHEME_RE.test(rawAction)) {
-      var actionScheme = rawAction.slice(0, rawAction.indexOf(':') + 1).toLowerCase();
-      if (actionScheme === 'file:') {
-        event.preventDefault();
-        postBlocked(rawAction);
-        return;
-      }
-      if (actionScheme !== 'http:' && actionScheme !== 'https:') {
-        return;
-      }
-      var httpActionUrl = parseHttpUrl(rawAction);
-      if (httpActionUrl && isSameSandboxOriginHttpUrl(httpActionUrl)) {
-        event.preventDefault();
-        postBlocked(rawAction);
-      }
-      return;
-    }
-
-    var externalBase = getExternalBaseUrl();
-    if (externalBase) {
-      try {
-        var resolvedAction = new URL(rawAction, externalBase.href);
-        if (
-          (resolvedAction.protocol === 'http:' || resolvedAction.protocol === 'https:') &&
-          !isSameSandboxOriginHttpUrl(resolvedAction)
-        ) {
-          return;
-        }
-      } catch (err) {}
-    }
-
-    event.preventDefault();
-    postBlocked(rawAction);
-  });
-
-  // Defense-in-depth for cross-document relative navigations that bypass click/submit (for example
-  // programmatic form.submit() or clicks whose propagation was stopped without preventDefault).
-  if (window.navigation && typeof window.navigation.addEventListener === 'function') {
-    window.navigation.addEventListener('navigate', function(event) {
-      if (
-        event.defaultPrevented ||
-        !event.cancelable ||
-        event.hashChange ||
-        event.downloadRequest ||
-        event.navigationType === 'reload'
-      ) {
-        return;
-      }
-      var dest = event.destination;
-      if (!dest || dest.sameDocument) {
-        return;
-      }
-      var destUrl = typeof dest.url === 'string' ? dest.url.trim() : '';
-      var isBlockedDest = false;
-      if (!destUrl || destUrl === 'about:blank' || destUrl === 'about:blank#blocked') {
-        isBlockedDest = true;
-      } else {
-        try {
-          var parsedDest = new URL(destUrl);
-          if (
-            parsedDest.protocol === 'file:' ||
-            ((parsedDest.protocol === 'http:' || parsedDest.protocol === 'https:') &&
-              isSameSandboxOriginHttpUrl(parsedDest)) ||
-            isCurrentBlobDocumentUrl(parsedDest)
-          ) {
-            isBlockedDest = true;
-          }
-        } catch (err) {
-          isBlockedDest = true;
-        }
-      }
-      if (!isBlockedDest) {
-        return;
-      }
-      event.preventDefault();
-      var sourceEl = event.sourceElement;
-      var reportedHref = '';
-      if (sourceEl && typeof sourceEl.getAttribute === 'function') {
-        reportedHref = (
-          sourceEl.getAttribute('formaction') ||
-          sourceEl.getAttribute('href') ||
-          sourceEl.getAttribute('action') ||
-          ''
-        ).trim();
-        if (!reportedHref && sourceEl.form && typeof sourceEl.form.getAttribute === 'function') {
-          reportedHref = (sourceEl.form.getAttribute('action') || '').trim();
-        }
-      }
-      if (
-        !reportedHref &&
-        destUrl &&
-        destUrl.charAt(0) !== ':' &&
-        destUrl.indexOf('blob:') !== 0 &&
-        destUrl !== 'about:blank' &&
-        destUrl !== 'about:blank#blocked'
-      ) {
-        reportedHref = destUrl;
-      }
-      postBlocked(reportedHref);
-    });
-  }
-})();</script>
-<script data-bard-client-injected="true" data-gemini-inline-edit="true">(function() {
-  if (typeof document === 'undefined' || typeof window === 'undefined') {
-    return;
-  }
-  document.addEventListener('input', function(event) {
-    var target = event.target;
-    if (
-      target &&
-      (target.isContentEditable === true ||
-        (typeof target.hasAttribute === 'function' && target.hasAttribute('contenteditable')))
-    ) {
-      if (!document.documentElement) {
-        return;
-      }
-      var clonedDoc = document.cloneNode(true);
-      var injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
-      for (var i = 0; i < injectedScripts.length; i++) {
-        if (injectedScripts[i].parentNode) {
-          injectedScripts[i].parentNode.removeChild(injectedScripts[i]);
-        }
-      }
-      window.parent.postMessage(
-        {
-          type: 'inlineEdit',
-          html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
-        },
-        '*'
-      );
-    }
-  });
-})();</script>
-<script data-bard-client-injected="true">(function() {
-  if (typeof document === 'undefined' || typeof window === 'undefined') {
-    return;
-  }
-  var OVERLAY_SELECTOR =
-    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"][aria-expanded="true"]';
-
-  function isVisibleOverlay(element) {
-    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
-      return false;
-    }
-    if (window.getComputedStyle(element).visibility === 'hidden') {
-      return false;
-    }
-    for (var cur = element; cur; cur = cur.parentElement) {
-      if (window.getComputedStyle(cur).display === 'none') {
-        return false;
-      }
-    }
+  }catch(e){}
+  return null;
+}
+function findAnchor(target){
+  var el=target instanceof Element?target:(target&&target.parentElement?target.parentElement:null);
+  return el&&typeof el.closest==='function'?el.closest('a'):null;
+}
+function configureAnchor(a){
+  var href=a.getAttribute('href');
+  if(!href||href.trim().toLowerCase().indexOf('javascript:')===0||a.hasAttribute('download'))return;
+  if(getInPageHash(a,href)!==null)return;
+  var t=a.getAttribute('target');
+  if(!t||t.toLowerCase()!=='_blank'){a.setAttribute('target','_blank');}
+  if(!a.getAttribute('rel')){a.setAttribute('rel','noopener noreferrer');}
+}
+function configureAllAnchors(){
+  var anchors=document.querySelectorAll('a[href]');
+  for(var i=0;i<anchors.length;i++){configureAnchor(anchors[i]);}
+}
+function postOpenLink(rawUrl){
+  if(typeof rawUrl!=='string'||!rawUrl)return false;
+  try{
+    var u=new URL(rawUrl,document.baseURI);
+    if(u.protocol!=='http:'&&u.protocol!=='https:')return false;
+    window.parent.postMessage({'type':'robinCanvasOpenLink','url':u.href},'*');
     return true;
+  }catch(e){return false;}
+}
+var nativeOpen=window.open;
+window.open=function(url){
+  if(url!==undefined&&url!==null&&postOpenLink(String(url)))return null;
+  return nativeOpen.apply(window,arguments);
+};
+if(document.readyState==='loading'){
+  document.addEventListener('DOMContentLoaded',configureAllAnchors,{once:true});
+}else{
+  configureAllAnchors();
+}
+document.addEventListener('click',function(event){
+  var a=findAnchor(event.target);
+  if(a)configureAnchor(a);
+},{capture:true});
+document.addEventListener('click',function(event){
+  if(event.defaultPrevented)return;
+  var a=findAnchor(event.target);
+  if(!a)return;
+  var href=a.getAttribute('href');
+  if(!href||href.trim().toLowerCase().indexOf('javascript:')===0||a.hasAttribute('download'))return;
+  var hash=getInPageHash(a,href);
+  if(hash===null){
+    if(postOpenLink(a.href))event.preventDefault();
+    return;
   }
-
-  function hasOpenOverlay() {
-    var candidates = document.querySelectorAll(OVERLAY_SELECTOR);
-    for (var i = 0; i < candidates.length; i++) {
-      if (isVisibleOverlay(candidates[i])) {
-        return true;
-      }
-    }
-    try {
-      if (document.querySelector('[popover]:popover-open')) {
-        return true;
-      }
-    } catch (err) {}
-    return false;
-  }
-
-  function isNonEmptySearchInput(target) {
-    return Boolean(target) &&
-      target.tagName === 'INPUT' &&
-      typeof target.type === 'string' &&
-      target.type.toLowerCase() === 'search' &&
-      typeof target.value === 'string' &&
-      target.value.length > 0;
-  }
-
-  function hasTextSelection() {
-    var selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
-    return Boolean(selection) && !selection.isCollapsed && String(selection.toString()).trim().length > 0;
-  }
-
-  function isPlainEscape(event) {
-    return event.key === 'Escape' &&
-      !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
-      !event.isComposing && !event.repeat && event.keyCode !== 229;
-  }
-
-  var blockedOnCapture = false;
-  window.addEventListener('keydown', function(event) {
-    if (event.key === 'Escape') {
-      blockedOnCapture =
-        hasOpenOverlay() || isNonEmptySearchInput(event.target) || hasTextSelection();
-    }
-  }, { capture: true });
-
-  window.addEventListener('keydown', function(event) {
-    if (!isPlainEscape(event) || event.defaultPrevented || blockedOnCapture) {
-      return;
-    }
-    setTimeout(function() {
-      if (event.defaultPrevented) {
-        return;
-      }
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ type: 'escapeKey' }, '*');
-      }
-    }, 0);
-  });
+  event.preventDefault();
+  if(hash==='#'){window.scrollTo({top:0,behavior:'smooth'});return;}
+  var targetEl=findHashTarget(hash);
+  if(targetEl){targetEl.scrollIntoView({behavior:'smooth',block:'start'});}
+});
 })();</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
@@ -672,7 +105,7 @@
 <meta name="theme-color" content="#1e293b">
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%231e3a8a'/%3E%3Cstop offset='100%25' stop-color='%232563eb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='192' height='192' rx='40' fill='url(%23g)'/%3E%3Ctext x='96' y='88' font-family='sans-serif' font-size='56' font-weight='900' fill='%23fff' text-anchor='middle'%3EM2%3C/text%3E%3Ctext x='96' y='138' font-family='sans-serif' font-size='28' font-weight='800' fill='%2393c5fd' text-anchor='middle'%3E%E5%8D%98%E8%AA%9E%E5%B8%B3%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22%E3%83%9E%E3%83%BC%E3%82%B1%E6%A4%9C%E5%AE%9A2%E7%B4%9A%20%E3%83%9E%E3%82%B9%E3%82%BF%E3%83%BC%E5%8D%98%E8%AA%9E%E5%B8%B3%22%2C%22short_name%22%3A%22%E3%83%9E%E3%83%BC%E3%82%B12%E7%B4%9A%22%2C%22start_url%22%3A%22./%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f1f5f9%22%2C%22theme_color%22%3A%22%231e293b%22%2C%22icons%22%3A%5B%7B%22src%22%3A%22data%3Aimage/svg%2Bxml%2C%253Csvg%20xmlns%3D'http%3A//www.w3.org/2000/svg'%20viewBox%3D'0%200%20192%20192'%253E%253Crect%20width%3D'192'%20height%3D'192'%20rx%3D'40'%20fill%3D'%25232563eb'/%253E%253Ctext%20x%3D'96'%20y%3D'116'%20font-family%3D'sans-serif'%20font-size%3D'72'%20font-weight%3D'900'%20fill%3D'%2523fff'%20text-anchor%3D'middle'%253EM2%253C/text%253E%253C/svg%253E%22%2C%22sizes%22%3A%22192x192%22%2C%22type%22%3A%22image/svg%2Bxml%22%2C%22purpose%22%3A%22any%22%7D%5D%7D">
-<title>マーケ検定2級 マスター単語帳 v11.5</title>
+<title>マーケ検定2級 マスター単語帳 v11.7</title>
 <style>
 /* ============================================================
    Design Tokens & Reset
@@ -928,7 +361,9 @@ html, body {
 }
 .quick-btn:active, .mode-card:active { transform: scale(0.97); }
 .quick-btn.ng { background: linear-gradient(135deg, #fff1f2, #ffe4e6); border: 1px solid #fecdd3; color: #9f1239; }
-.quick-btn.mix { background: linear-gradient(135deg, #fefce8, #fef08a); border: 1px solid #fde047; color: #854d0e; }
+.quick-btn.review { background: linear-gradient(135deg, #fffbeb, #fde68a); border: 1px solid #fcd34d; color: #92400e; }
+.quick-btn.mix { background: linear-gradient(135deg, #eff6ff, #dbeafe); border: 1px solid #bfdbfe; color: #1e40af; }
+.quick-btn.full { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
 .quick-title { font-size: 13px; font-weight: 800; }
 .quick-sub { font-size: 11px; opacity: 0.85; font-weight: 600; }
 
@@ -1152,6 +587,56 @@ html, body {
 .explain-head { font-size: 15px; font-weight: 900; margin-bottom: 6px; }
 .explain-body { font-size: 13px; line-height: 1.65; color: var(--text); margin-bottom: 10px; }
 
+/* Review Flag Button */
+.flag-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-sub);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-family: inherit;
+  transition: transform .1s, background .15s, border-color .15s, color .15s;
+}
+.flag-btn:active { transform: scale(0.94); }
+.flag-btn.active {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #b45309;
+  box-shadow: 0 2px 6px rgba(245, 158, 11, 0.22);
+}
+.explain-flag-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-sub);
+}
+.li-flag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fcd34d;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
 .example-box { background: var(--warn-soft); border: 1px solid #fde68a; border-radius: 11px; padding: 10px 12px; font-size: 12.5px; line-height: 1.55; color: #78350f; }
 .example-box strong { color: #92400e; }
 
@@ -1324,7 +809,7 @@ html, body {
 <div class="app-shell">
   <header class="topbar">
     <div class="topbar-left">
-      <button id="verBadge" class="ver-badge" data-action="openDeploy" title="GitHub反映 &amp; 診断">v11.5</button>
+      <button id="verBadge" class="ver-badge" data-action="openDeploy" title="GitHub反映 &amp; 診断">v11.7</button>
       <div class="topbar-title">マーケ検定2級 マスター単語帳</div>
     </div>
     <button id="syncPill" class="sync-pill" data-action="syncPill">🔄 接続準備中</button>
@@ -1363,7 +848,7 @@ html, body {
   // ============================================================
   // 1. CONSTANTS, HARDCODED GAS URL & FALLBACK CARDS
   // ============================================================
-  const APP_VERSION = 'v11.5';
+  const APP_VERSION = 'v11.7';
   const DEFAULT_GAS_URL = 'https://script.google.com/macros/s/AKfycbyZY2oU6XamI4LzxY8B97XBk5tHymh4Juj28ENCgKF7XgJk4ZLrF8zckHS_RX3F6wzQfg/exec';
   const CONFIG_KEY = 'mk2_config_v1';
   const CACHE_KEY = 'mk2_cache_v1';
@@ -1401,15 +886,15 @@ html, body {
 
   // 最新GASコード（参考表示・コピー用）
   const GAS_SOURCE_CODE = `/**
- * マーケ検定2級 マスター単語帳 v11.3 用 Google Apps Script (Code.gs)
- * 5タブ対応: cards / progress / checkpoints / logs / settings
+ * マーケ検定2級 マスター単語帳 v11.6 用 Google Apps Script (Code.gs)
+ * 5タブ対応: cards / progress (review_flag対応) / checkpoints / logs / settings
  * GitHubワンタップ反映 (deployToGithub / checkDeployConfig) 対応
  */
 const DEFAULT_PASSCODE = "";
 
 const SHEETS = {
   cards: { name: "cards", headers: ["card_id","volume","chapter_id","chapter_name","term","meaning","example","ox_question","ox_answer","choice2_option_a","choice2_option_b","m2t_question","m2t_answer","memo","is_active"] },
-  progress: { name: "progress", headers: ["card_id","ox_status","choice2_status","m2t_status","t2m_status","ng_count","updated_at"] },
+  progress: { name: "progress", headers: ["card_id","ox_status","choice2_status","m2t_status","t2m_status","ng_count","updated_at","review_flag"] },
   checkpoints: { name: "checkpoints", headers: ["scope_key","mode","scope","current_index","ng_card_ids","updated_at"] },
   logs: { name: "logs", headers: ["logged_at","card_id","mode","result"] },
   settings: { name: "settings", headers: ["key","value","description"] }
@@ -1431,6 +916,13 @@ function getSheet_(def) {
   if (sh.getLastRow() === 0) {
     sh.getRange(1, 1, 1, def.headers.length).setValues([def.headers]);
     sh.setFrozenRows(1);
+  } else {
+    const lc = Math.max(sh.getLastColumn(), 1);
+    const curHeaders = sh.getRange(1, 1, 1, lc).getValues()[0].map(h => String(h).trim());
+    const missing = def.headers.filter(h => curHeaders.indexOf(h) === -1);
+    if (missing.length) {
+      sh.getRange(1, curHeaders.length + 1, 1, missing.length).setValues([missing]);
+    }
   }
   return sh;
 }
@@ -1684,18 +1176,12 @@ function doPost(e) {
 
   const $ = id => document.getElementById(id);
 
-  /**
-   * 全角数字や「第11章」などの表記からも章番号を安全に抽出
-   */
   function parseChapterId(val) {
     const s = String(val ?? '').replace(/[０-９]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
     const m = s.match(/\d+/);
     return m ? (Number(m[0]) || 1) : 1;
   }
 
-  /**
-   * 巻名の正規化（空欄でもカードIDがL/下始まりなら下巻と判定）
-   */
   function normalizeVolume(vol, cardId) {
     const v = String(vol || '').trim();
     if (v) return v;
@@ -1708,17 +1194,11 @@ function doPost(e) {
     return 2;
   }
 
-  /**
-   * カードIDから数値部分を抽出（若番ソート用）
-   */
   function parseCardIdNum(cardId) {
     const m = String(cardId || '').match(/\d+/);
     return m ? Number(m[0]) : Number.MAX_SAFE_INTEGER;
   }
 
-  /**
-   * 巻順 → 章番号 → カードID若番の昇順でカードを並べる比較関数
-   */
   function compareCardsByNumber(a, b) {
     const vo = getVolumeOrder(a.volume) - getVolumeOrder(b.volume);
     if (vo !== 0) return vo;
@@ -1729,10 +1209,6 @@ function doPost(e) {
     return String(a.card_id).localeCompare(String(b.card_id), 'ja');
   }
 
-  /**
-   * カード配列から高速参照用のインデックス（Map・巻一覧・章一覧）を一括構築
-   * 上巻・下巻で章番号が重複しても衝突しないよう scope を巻込みで一意化
-   */
   function setCards(cards, { isSample = false } = {}) {
     app.isUsingSampleData = isSample;
     const normalized = cards.map(c => {
@@ -1786,9 +1262,6 @@ function doPost(e) {
     app.index = { cardMap, cardIndexMap, volumes, volumeCounts, chapters, chapterMap };
   }
 
-  /**
-   * チェックポイントの最終更新日時から、直近で解いていたモードを初期選択に反映
-   */
   function applyLatestModeFromCheckpoints() {
     if (app.hasUserSelectedMode) return;
     let latestMode = null;
@@ -1831,9 +1304,6 @@ function doPost(e) {
     toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
   }
 
-  /**
-   * iFrame環境でも動作する確実なクリップボードコピー
-   */
   function copyText(text, okMsg = 'コピーしました') {
     try {
       const ta = document.createElement('textarea');
@@ -1863,10 +1333,33 @@ function doPost(e) {
         m2t_status: 'unseen',
         t2m_status: 'unseen',
         ng_count: 0,
-        updated_at: ''
+        updated_at: '',
+        review_flag: false
       };
     }
     return app.progress[cardId];
+  }
+
+  function isReviewFlagged(cardId) {
+    return Boolean(app.progress[cardId]?.review_flag);
+  }
+
+  function parseBoolFlag(val) {
+    return val === true || val === 1 || val === '1' || String(val || '').trim().toUpperCase() === 'TRUE';
+  }
+
+  function toggleReviewFlag(cardId) {
+    if (!cardId) return;
+    const p = getProg(cardId);
+    p.review_flag = !Boolean(p.review_flag);
+    p.updated_at = nowIso();
+    app.pending.progressIds[cardId] = true;
+    scheduleSync();
+    showToast(p.review_flag ? '🚩 要復習フラグを立てました' : '要復習フラグを解除しました');
+    if (app.tab === 'study') renderStudy();
+    else if (app.tab === 'home') renderHome();
+    else if (app.tab === 'list') renderListItemsOnly();
+    if ($('detailModal')?.classList.contains('open')) openDetailModal(cardId);
   }
 
   function getStatus(cardId, mode) {
@@ -1922,7 +1415,6 @@ function doPost(e) {
       app.config.gasUrl = DEFAULT_GAS_URL;
     }
 
-    // URLハッシュ経由のGAS設定インポート
     try {
       if (window.location.hash.includes('gas=')) {
         const params = new URLSearchParams(window.location.hash.slice(1));
@@ -2091,17 +1583,18 @@ function doPost(e) {
     if (getPendingCount() > 0) await flushPendingSync(false);
     app.syncState = 'syncing';
     updateSyncPill();
-    if (app.tab === 'home') renderHome();
-
     try {
       const res = await gasGet('bootstrap');
+      app.lastSkippedCount = Number(res.skippedCount) || 0;
       if (Array.isArray(res.cards) && res.cards.length > 0) {
         setCards(res.cards, { isSample: false });
       }
-      app.lastSkippedCount = Number(res.skippedCount) || 0;
-
+      const prevProgress = app.progress;
+      const serverProgressList = res.progress || [];
+      const serverHasReviewCol = serverProgressList.some(p => Object.prototype.hasOwnProperty.call(p, 'review_flag'));
       const np = {};
-      for (const p of (res.progress || [])) {
+      for (const p of serverProgressList) {
+        const hasFlag = Object.prototype.hasOwnProperty.call(p, 'review_flag');
         np[p.card_id] = {
           card_id: p.card_id,
           ox_status: p.ox_status || 'unseen',
@@ -2109,8 +1602,16 @@ function doPost(e) {
           m2t_status: p.m2t_status || 'unseen',
           t2m_status: p.t2m_status || 'unseen',
           ng_count: Number(p.ng_count) || 0,
-          updated_at: p.updated_at || ''
+          updated_at: p.updated_at || '',
+          review_flag: hasFlag ? parseBoolFlag(p.review_flag) : Boolean(prevProgress[p.card_id]?.review_flag)
         };
+      }
+      if (!serverHasReviewCol) {
+        for (const [cid, lp] of Object.entries(prevProgress)) {
+          if (lp?.review_flag && !np[cid]) {
+            np[cid] = { ...lp, review_flag: true };
+          }
+        }
       }
       app.progress = np;
 
@@ -2301,22 +1802,34 @@ function doPost(e) {
   // ============================================================
   function calcStats(list = app.cards) {
     const total = list.length;
-    const byMode = Object.fromEntries(MODES.map(m => [m, { ok: 0, ng: 0, unseen: 0, total }]));
+    const byMode = Object.fromEntries(MODES.map(m => [m, { ok: 0, ng: 0, done: 0, unseen: 0, total }]));
     let totalOk = 0;
+    let totalDone = 0;
     let anyNgCount = 0;
+    let reviewCount = 0;
 
     for (const c of list) {
       let hasNg = false;
       for (const m of MODES) {
         const st = getStatus(c.card_id, m);
-        if (st === 'ok') { byMode[m].ok++; totalOk++; }
-        else if (st === 'ng') { byMode[m].ng++; hasNg = true; }
+        if (st === 'ok') { byMode[m].ok++; byMode[m].done++; totalOk++; totalDone++; }
+        else if (st === 'ng') { byMode[m].ng++; byMode[m].done++; totalDone++; hasNg = true; }
         else { byMode[m].unseen++; }
       }
       if (hasNg) anyNgCount++;
+      if (isReviewFlagged(c.card_id)) reviewCount++;
     }
     const totalSlots = total * MODES.length;
-    return { total, totalOk, totalSlots, pct: totalSlots ? Math.round((totalOk / totalSlots) * 100) : 0, byMode, anyNgCount };
+    return {
+      total,
+      totalOk,
+      totalDone,
+      totalSlots,
+      pct: totalSlots ? Math.round((totalOk / totalSlots) * 100) : 0,
+      byMode,
+      anyNgCount,
+      reviewCount
+    };
   }
 
   function getRankInfo(pct) {
@@ -2329,32 +1842,31 @@ function doPost(e) {
   function getScopeCards(scope, mode) {
     if (scope === 'all') return app.cards.slice();
     if (scope.startsWith('vol:')) {
-      const vol = scope.slice(4);
-      return app.cards.filter(c => c.volume === vol);
+      const v = scope.slice(4);
+      return app.cards.filter(c => c.volume === v);
     }
     if (scope.startsWith('ch:')) {
-      const ch = app.index.chapterMap.get(scope);
-      return ch ? ch.cards.slice() : [];
+      return app.index.chapterMap.get(scope)?.cards.slice() || [];
     }
     if (scope.startsWith('ch')) {
       const chId = Number(scope.slice(2));
       return app.cards.filter(c => c.chapter_id === chId);
     }
-    if (scope === 'ng') return app.cards.filter(c => getStatus(c.card_id, mode) === 'ng');
+    if (scope === 'ng') {
+      return app.cards.filter(c => getStatus(c.card_id, mode) === 'ng').sort(compareCardsByNumber);
+    }
+    if (scope === 'review') {
+      return app.cards.filter(c => isReviewFlagged(c.card_id)).sort(compareCardsByNumber);
+    }
     if (scope === 'unseen') {
-      return app.cards
-        .filter(c => getStatus(c.card_id, mode) === 'unseen')
-        .sort(compareCardsByNumber);
+      return app.cards.filter(c => getStatus(c.card_id, mode) === 'unseen').sort(compareCardsByNumber);
     }
     if (scope === 'mix15') {
-      const ngs = [], uns = [], oks = [];
-      for (const c of app.cards) {
-        const st = getStatus(c.card_id, mode);
-        if (st === 'ng') ngs.push(c);
-        else if (st === 'unseen') uns.push(c);
-        else oks.push(c);
-      }
-      return ngs.concat(uns, oks).slice(0, 15);
+      const ngs = app.cards.filter(c => getStatus(c.card_id, mode) === 'ng');
+      const revs = app.cards.filter(c => isReviewFlagged(c.card_id) && getStatus(c.card_id, mode) !== 'ng');
+      const uns = app.cards.filter(c => getStatus(c.card_id, mode) === 'unseen' && !isReviewFlagged(c.card_id));
+      const oks = app.cards.filter(c => getStatus(c.card_id, mode) === 'ok' && !isReviewFlagged(c.card_id));
+      return ngs.concat(revs, uns, oks).slice(0, 15);
     }
     return app.cards.slice();
   }
@@ -2364,13 +1876,13 @@ function doPost(e) {
     if (direct) return direct;
     if (scope.startsWith('ch:')) {
       const ch = app.index.chapterMap.get(scope);
-      if (ch) return app.checkpoints[makeScopeKey(mode, ch.legacyScope)] || null;
+      if (ch?.legacyScope) return app.checkpoints[makeScopeKey(mode, ch.legacyScope)] || null;
     }
     return null;
   }
 
   function getResumeIndex(mode, scope, cards) {
-    if (!cards?.length) return 0;
+    if (!cards || !cards.length) return 0;
     const cp = getCheckpointFor(mode, scope);
     if (cp && typeof cp.current_index === 'number' && cp.current_index >= 0 && cp.current_index < cards.length) {
       return cp.current_index;
@@ -2386,37 +1898,31 @@ function doPost(e) {
   }
 
   function saveCheckpoint(mode, scope, nextIndex, ngIds) {
-    if (['list_chain', 'revenge', 'mix15', 'unseen', 'ng'].includes(scope)) return;
+    if (['list_chain', 'revenge', 'mix15', 'unseen', 'ng', 'review'].includes(scope)) return;
     const key = makeScopeKey(mode, scope);
     app.checkpoints[key] = {
       scope_key: key,
       mode,
       scope,
       current_index: nextIndex,
-      ng_card_ids: ngIds ? ngIds.slice() : [],
+      ng_card_ids: Array.isArray(ngIds) ? ngIds.slice() : [],
       updated_at: nowIso()
     };
     app.pending.checkpointKeys[key] = true;
   }
 
-  /**
-   * 解答のたびに「最後に解いた次の問題」を再開位置として記録する
-   * - 現在の学習スコープのチェックポイントを更新
-   * - どのスコープ（章別・巻別・一覧・ミックス等）から解いても {activeMode}__all の current_index を連動更新
-   *   （※リベンジ復習中のみ、元の進行位置を巻き戻さないようスキップ）
-   */
-  function updateResumeCheckpoints(s, card, activeMode) {
-    const nextIdx = (s.index + 1 < s.cards.length) ? s.index + 1 : 0;
-    const scopeNgIds = nextIdx === 0 ? [] : s.chunkNgIds;
-    saveCheckpoint(s.mode, s.scope, nextIdx, scopeNgIds);
+  function updateResumeCheckpoints(s, card, mode) {
+    const nextIdx = (s.index + 1 < s.cards.length) ? (s.index + 1) : 0;
+    saveCheckpoint(s.mode, s.scope, nextIdx, nextIdx === 0 ? [] : s.chunkNgIds);
 
-    if (!s.isRevenge && s.scope !== 'all') {
-      const globalIdx = app.index.cardIndexMap.get(card.card_id);
-      if (typeof globalIdx === 'number') {
-        const globalNextIdx = (globalIdx + 1 < app.cards.length) ? globalIdx + 1 : 0;
-        const prevAllCp = app.checkpoints[makeScopeKey(activeMode, 'all')];
-        const keepNgIds = globalNextIdx === 0 ? [] : (prevAllCp?.ng_card_ids || []);
-        saveCheckpoint(activeMode, 'all', globalNextIdx, keepNgIds);
+    // どの範囲から解いても、リベンジ復習以外なら {mode}__all の再開位置を「最後に解いた次」へ連動更新
+    if (!s.isRevenge && (s.scope !== 'all' || s.isMix15)) {
+      const allIdx = app.index.cardIndexMap.get(card.card_id);
+      if (typeof allIdx === 'number') {
+        const nextAllIdx = (allIdx + 1 < app.cards.length) ? (allIdx + 1) : 0;
+        const existingAll = app.checkpoints[makeScopeKey(mode, 'all')];
+        const prevNgIds = Array.isArray(existingAll?.ng_card_ids) ? existingAll.ng_card_ids : [];
+        saveCheckpoint(mode, 'all', nextAllIdx, nextAllIdx === 0 ? [] : prevNgIds);
       }
     }
   }
@@ -2437,14 +1943,15 @@ function doPost(e) {
     const sheetIsTrue = /^[◯○]/.test(ansTrim);
     const sheetIsFalse = /^[✕×]/.test(ansTrim);
 
-    if (!hasSheetOx || (variantIdx % 2 === 1 && sheetIsFalse)) {
+    const useDefVariant = !hasSheetOx || (variantIdx % 2 === 1 && sheetIsFalse);
+    if (useDefVariant) {
       const cleanTerm = card.term.replace(/とは$|は？$/g, '');
       const stmt = (variantIdx % 4 === 3 && card.example)
         ? `【${cleanTerm}】\n${card.meaning}\n（たとえば「${card.example}」などが該当する）`
         : `【${cleanTerm}】について、次の記述は正しい。\n「${card.meaning}」`;
       return { isTrue: true, statement: stmt, explanation: `◯ 正しい記述です。${card.meaning}` };
     }
-    const isTrue = sheetIsTrue ? true : !sheetIsFalse;
+    const isTrue = sheetIsTrue ? true : false;
     return {
       isTrue,
       statement: card.ox_question,
@@ -2520,9 +2027,11 @@ function doPost(e) {
       showToast(
         scope === 'ng'
           ? '苦手な問題はありません！🎉'
-          : scope === 'unseen'
-            ? 'このモードの未着手問題はありません！🎉'
-            : '対象の問題がありません'
+          : scope === 'review'
+            ? '要復習フラグの付いた問題はありません！'
+            : scope === 'unseen'
+              ? 'このモードの未着手問題はありません！🎉'
+              : '対象の問題がありません'
       );
       return;
     }
@@ -2531,7 +2040,7 @@ function doPost(e) {
     let savedNgIds = [];
     if (typeof opts.startIndex === 'number') {
       startIndex = Math.max(0, Math.min(opts.startIndex, cards.length - 1));
-    } else if (opts.resume && !['list_chain', 'revenge', 'mix15', 'unseen', 'ng'].includes(scope)) {
+    } else if (opts.resume && !['list_chain', 'revenge', 'mix15', 'unseen', 'ng', 'review'].includes(scope)) {
       startIndex = getResumeIndex(mode, scope, cards);
       const cp = getCheckpointFor(mode, scope);
       if (cp && Array.isArray(cp.ng_card_ids)) savedNgIds = cp.ng_card_ids.slice();
@@ -2580,10 +2089,18 @@ function doPost(e) {
         if (st === 'ng') ng++;
         else if (st === 'unseen') un++;
       }
-      return ng * 10 + un * 2;
+      return ng * 10 + (isReviewFlagged(c.card_id) ? 8 : 0) + un * 2;
     };
     const picked = app.cards.slice().sort((a, b) => score(b) - score(a)).slice(0, 15);
     startStudy('ox', 'mix15', { customCards: picked, resume: false });
+  }
+
+  function startReviewTraining() {
+    if (getScopeCards('review', app.selectedMode).length) {
+      startStudy(app.selectedMode, 'review', { resume: false });
+    } else {
+      showToast('要復習フラグの付いた問題はまだありません（学習中に🚩で追加できます）');
+    }
   }
 
   function startNgTraining() {
@@ -2633,7 +2150,6 @@ function doPost(e) {
     const s = app.session;
     if (!s) return;
     let nextIdx = s.index + 1;
-    // 未着手モード中は、すでに解答済みになった問題を自動的にスキップする
     if (s.scope === 'unseen') {
       while (nextIdx < s.cards.length && getStatus(s.cards[nextIdx].card_id, s.mode) !== 'unseen') {
         nextIdx++;
@@ -2737,7 +2253,7 @@ function doPost(e) {
     if (s.isRevenge && s.returnTo) {
       const rt = s.returnTo;
       if (rt.cards) startStudy(rt.mode, 'list_chain', { customCards: rt.cards, startIndex: rt.index, listChainStartId: rt.listChainStartId });
-      else if (rt.scope === 'unseen' || rt.scope === 'ng') startStudy(rt.mode, rt.scope, { startIndex: 0, resume: false });
+      else if (['unseen', 'ng', 'review'].includes(rt.scope)) startStudy(rt.mode, rt.scope, { startIndex: 0, resume: false });
       else startStudy(rt.mode, rt.scope, { startIndex: rt.index });
       return;
     }
@@ -2802,7 +2318,7 @@ function doPost(e) {
           </div>
           <div class="hero-info">
             <div class="rank-pill">🏆 Lv.${rank.lv} ${esc(rank.title)}</div>
-            <div class="hero-headline">${st.totalOk} / ${st.totalSlots} クリア（全${st.total}語）</div>
+            <div class="hero-headline">解答済 ${st.totalDone} / ${st.totalSlots}（正解 ${st.totalOk}・全${st.total}語）</div>
             <div class="xp-bar-bg"><div class="xp-bar-fill" style="width:${rank.subPct}%"></div></div>
             <div class="xp-meta">
               <span>${esc(formatVolumeBreakdown())}</span>
@@ -2813,11 +2329,11 @@ function doPost(e) {
         <div class="hero-mode-bars">
           ${MODES.map(m => {
             const mm = MODE_META[m], ms = st.byMode[m];
-            const mp = ms.total ? Math.round((ms.ok / ms.total) * 100) : 0;
+            const donePct = ms.total ? Math.round((ms.done / ms.total) * 100) : 0;
             return `<div class="hm-item">
               <div class="hm-lbl">${mm.tab}</div>
-              <div class="hm-val">${ms.ok}/${ms.total}</div>
-              <div class="hm-track"><div class="hm-fill" style="width:${mp}%;background:${mp >= 80 ? '#34d399' : '#60a5fa'}"></div></div>
+              <div class="hm-val">${ms.done}/${ms.total}</div>
+              <div class="hm-track"><div class="hm-fill" style="width:${donePct}%;background:${donePct >= 80 ? '#34d399' : '#60a5fa'}"></div></div>
             </div>`;
           }).join('')}
         </div>
@@ -2825,12 +2341,19 @@ function doPost(e) {
 
       <div class="quick-grid">
         <button class="quick-btn ng" data-action="startNg">
-          <div class="quick-title">🎯 間違えた問題だけ特訓</div>
+          <div class="quick-title">🎯 苦手だけ特訓</div>
           <div class="quick-sub">${st.anyNgCount > 0 ? `現在 ${st.anyNgCount}語が苦手` : '苦手ゼロ！'}</div>
         </button>
-        <button class="quick-btn mix" data-action="startMix15">
-          <div class="quick-title">🔥 15分おまかせミックス</div>
-          <div class="quick-sub">苦手・未着手優先の15問</div>
+        <button class="quick-btn review" data-action="startReview">
+          <div class="quick-title">🚩 要復習だけ特訓</div>
+          <div class="quick-sub">${st.reviewCount > 0 ? `フラグ済 ${st.reviewCount}語` : '勘で当てた問題を登録'}</div>
+        </button>
+        <button class="quick-btn mix full" data-action="startMix15">
+          <div>
+            <div class="quick-title">🔥 15分おまかせミックス</div>
+            <div class="quick-sub">苦手・要復習・未着手優先の15問</div>
+          </div>
+          <span style="font-size:13px;font-weight:900">▶</span>
         </button>
       </div>
 
@@ -2841,16 +2364,16 @@ function doPost(e) {
       <div class="mode-grid-2x2">
         ${MODES.map(m => {
           const mm = MODE_META[m], ms = st.byMode[m];
-          const mp = ms.total ? Math.round((ms.ok / ms.total) * 100) : 0;
+          const donePct = ms.total ? Math.round((ms.done / ms.total) * 100) : 0;
           const rIdx = getResumeIndex(m, 'all', app.cards);
           return `<button class="mode-card${app.selectedMode === m ? ' selected' : ''}" data-action="startStudy" data-mode="${m}" data-scope="all">
             <div class="mc-head">
               <div><div class="mc-name">${mm.label}</div><div class="mc-desc">${mm.desc}</div></div>
-              <div class="mc-mini-ring">${makeRingSvg(mp, mm.color, 42, 4.5)}<div class="mc-mini-pct">${mp}%</div></div>
+              <div class="mc-mini-ring">${makeRingSvg(donePct, mm.color, 42, 4.5)}<div class="mc-mini-pct">${donePct}%</div></div>
             </div>
             <div class="mc-stats">
-              <span style="color:#047857">✓ ${ms.ok}/${ms.total}</span>
-              <span style="color:${ms.ng > 0 ? '#dc2626' : '#94a3b8'}">苦手 ${ms.ng}</span>
+              <span style="color:var(--text)">済 ${ms.done}/${ms.total}</span>
+              <span><span style="color:#047857">◯${ms.ok}</span> <span style="color:${ms.ng > 0 ? '#dc2626' : '#94a3b8'}">✕${ms.ng}</span></span>
             </div>
             <div class="mc-cta" style="background:${mm.color}">${rIdx > 0 ? `▶ ${rIdx + 1}問目から再開` : '▶ 1問目からスタート'}</div>
           </button>`;
@@ -2887,10 +2410,10 @@ function doPost(e) {
             <div class="ch-4bars">
               ${MODES.map(m => {
                 const mm = MODE_META[m], ms = cst.byMode[m];
-                const mp = ms.total ? Math.round((ms.ok / ms.total) * 100) : 0;
+                const donePct = ms.total ? Math.round((ms.done / ms.total) * 100) : 0;
                 return `<div class="ch-bar-col">
-                  <div class="ch-bar-lbl"><span>${mm.tab}</span><span>${ms.ok}/${ms.total}</span></div>
-                  <div class="ch-bar-track"><div class="ch-bar-fill" style="width:${mp}%;background:${mm.color}"></div></div>
+                  <div class="ch-bar-lbl"><span>${mm.tab}</span><span>${ms.done}/${ms.total}</span></div>
+                  <div class="ch-bar-track"><div class="ch-bar-fill" style="width:${donePct}%;background:${mm.color}"></div></div>
                 </div>`;
               }).join('')}
             </div>
@@ -2936,6 +2459,7 @@ function doPost(e) {
     const activeMode = getActiveMode();
     const { chapters, volumes } = app.index;
     const ngCnt = getScopeCards('ng', s.mode).length;
+    const reviewCnt = getScopeCards('review', s.mode).length;
     const unseenCnt = getScopeCards('unseen', s.mode).length;
 
     const dispNum = Math.min(s.index + 1, s.cards.length);
@@ -2964,6 +2488,8 @@ function doPost(e) {
       const card = s.cards[s.index];
       const chColor = getChapterColor(card.chapter_id);
       const st = getStatus(card.card_id, activeMode);
+      const flagged = isReviewFlagged(card.card_id);
+      const flagBtnHtml = `<button class="flag-btn${flagged ? ' active' : ''}" data-action="toggleReview" data-id="${esc(card.card_id)}" title="要復習フラグを切り替え">${flagged ? '🚩 要復習中' : '🏳️ 要復習'}</button>`;
       const stBadge = st === 'ok'
         ? '<span class="badge" style="background:var(--ok-soft);color:#047857">習得済</span>'
         : st === 'ng'
@@ -2976,7 +2502,10 @@ function doPost(e) {
         const xCls = s.answered ? (!q.isTrue ? ' picked-ok' : (s.pickedIdx === 1 ? ' picked-ng' : '')) : '';
         bodyHtml = `
           <div class="q-card" style="border-top-color:${chColor}">
-            <div class="q-meta"><span>${esc(card.card_id)} ・ ${esc(card.volume)} 第${card.chapter_id}章 ${esc(card.chapter_name)}</span>${stBadge}</div>
+            <div class="q-meta">
+              <span>${esc(card.card_id)} ・ ${esc(card.volume)} 第${card.chapter_id}章 ${esc(card.chapter_name)}</span>
+              <span style="display:flex;gap:5px;align-items:center;flex-shrink:0">${flagBtnHtml}${stBadge}</span>
+            </div>
             <div style="margin-bottom:8px"><span class="q-tag">◯✕問題</span></div>
             <p class="q-text">${esc(q.statement)}</p>
             <div class="ox-actions">
@@ -2988,6 +2517,10 @@ function doPost(e) {
                 <div class="explain-head">${s.lastResultOk ? '✅ 正解！' : '❌ 不正解…'}（正解：${q.isTrue ? '◯' : '✕'}）</div>
                 <div class="explain-body"><b>【${esc(card.term)}】</b><br>${esc(q.explanation)}</div>
                 ${card.example ? `<div class="example-box"><strong>💡 具体例：</strong>${esc(card.example)}</div>` : ''}
+                <div class="explain-flag-row">
+                  <span>${s.lastResultOk ? '🤔 勘で当たった・自信がない？' : '📌 あとで重点的に復習する？'}</span>
+                  <button class="flag-btn${flagged ? ' active' : ''}" data-action="toggleReview" data-id="${esc(card.card_id)}">${flagged ? '🚩 要復習を解除' : '🚩 要復習に追加'}</button>
+                </div>
               </div>
               <button class="btn btn-primary" style="width:100%;margin-top:12px" data-action="advanceQ">次の問題へ →</button>
             ` : ''}
@@ -2996,7 +2529,10 @@ function doPost(e) {
         const q = s.currentQ;
         bodyHtml = `
           <div class="q-card" style="border-top-color:${chColor}">
-            <div class="q-meta"><span>${esc(card.card_id)} ・ ${esc(card.volume)} 第${card.chapter_id}章 ${esc(card.chapter_name)}</span>${stBadge}</div>
+            <div class="q-meta">
+              <span>${esc(card.card_id)} ・ ${esc(card.volume)} 第${card.chapter_id}章 ${esc(card.chapter_name)}</span>
+              <span style="display:flex;gap:5px;align-items:center;flex-shrink:0">${flagBtnHtml}${stBadge}</span>
+            </div>
             <div style="margin-bottom:8px"><span class="q-tag" style="background:var(--purple-soft);color:var(--purple)">二択問題</span></div>
             <p class="q-text">${esc(q.prompt)}</p>
             <div class="c2-actions">
@@ -3012,6 +2548,10 @@ function doPost(e) {
                 <div class="explain-head">${s.lastResultOk ? '✅ 正解！' : '❌ 不正解…'}（正解：${esc(q.correctOpt)}）</div>
                 <div class="explain-body"><b>【${esc(card.term)}】</b><br>${esc(card.meaning)}</div>
                 ${card.example ? `<div class="example-box"><strong>💡 具体例：</strong>${esc(card.example)}</div>` : ''}
+                <div class="explain-flag-row">
+                  <span>${s.lastResultOk ? '🤔 勘で当たった・自信がない？' : '📌 あとで重点的に復習する？'}</span>
+                  <button class="flag-btn${flagged ? ' active' : ''}" data-action="toggleReview" data-id="${esc(card.card_id)}">${flagged ? '🚩 要復習を解除' : '🚩 要復習に追加'}</button>
+                </div>
               </div>
               <button class="btn btn-primary" style="width:100%;margin-top:12px" data-action="advanceQ">次の問題へ →</button>
             ` : ''}
@@ -3024,7 +2564,8 @@ function doPost(e) {
               <div id="stampNg" class="swipe-stamp stamp-ng">もう一度</div>
               <div class="fc-top">
                 <span>${esc(card.card_id)} ・ ${esc(card.volume)} 第${card.chapter_id}章</span>
-                <span style="display:flex;gap:5px;align-items:center">
+                <span style="display:flex;gap:5px;align-items:center;flex-shrink:0">
+                  ${flagBtnHtml}
                   ${stBadge}
                   <span id="fcSideBadge" class="fc-side-badge${s.flipped ? ' back' : ''}">${s.flipped ? '答え（裏面）' : '問題（表面）'}</span>
                 </span>
@@ -3052,6 +2593,7 @@ function doPost(e) {
         <select id="studyScopeSelect" class="scope-select">
           <option value="all"${s.scope === 'all' ? ' selected' : ''}>全問（${app.cards.length}問・章順）</option>
           ${volumes.length > 1 ? volumes.map(v => `<option value="vol:${esc(v)}"${s.scope === `vol:${v}` ? ' selected' : ''}>${esc(v)}のみ（${app.index.volumeCounts[v] || 0}問）</option>`).join('') : ''}
+          <option value="review"${s.scope === 'review' ? ' selected' : ''}>🚩 要復習だけ（${reviewCnt}問）</option>
           <option value="ng"${s.scope === 'ng' ? ' selected' : ''}>🎯 苦手だけ（${ngCnt}問）</option>
           <option value="unseen"${s.scope === 'unseen' ? ' selected' : ''}>🆕 未着手だけ（${unseenCnt}問）</option>
           <option value="mix15"${s.scope === 'mix15' ? ' selected' : ''}>🔥 15分おまかせミックス</option>
@@ -3096,7 +2638,8 @@ function doPost(e) {
     const stampNg = $('stampNg');
     let startX = 0, startY = 0, startTime = 0, lastDx = 0, lastDy = 0, lock = null, active = false;
 
-    cardEl.addEventListener('click', () => {
+    cardEl.addEventListener('click', e => {
+      if (e.target.closest('button')) return;
       if (Date.now() < suppressClickUntil || !app.session || app.isAnimatingCard) return;
       app.session.flipped = !app.session.flipped;
       updateFlashcardFaceOnly();
@@ -3149,12 +2692,15 @@ function doPost(e) {
       lock = null;
     };
 
-    cardEl.addEventListener('touchstart', e => { if (e.touches.length === 1) onStart(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+    cardEl.addEventListener('touchstart', e => {
+      if (e.target.closest('button')) return;
+      if (e.touches.length === 1) onStart(e.touches[0].clientX, e.touches[0].clientY);
+    }, { passive: true });
     cardEl.addEventListener('touchmove', e => { if (active && e.touches.length === 1) onMove(e.touches[0].clientX, e.touches[0].clientY, e); }, { passive: false });
     cardEl.addEventListener('touchend', onEnd, { passive: true });
     cardEl.addEventListener('touchcancel', onEnd, { passive: true });
     cardEl.addEventListener('mousedown', e => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || e.target.closest('button')) return;
       onStart(e.clientX, e.clientY);
       const mm = ev => onMove(ev.clientX, ev.clientY, ev);
       const mu = () => { window.removeEventListener('mousemove', mm); window.removeEventListener('mouseup', mu); onEnd(); };
@@ -3174,6 +2720,7 @@ function doPost(e) {
       if (chapter !== 'all' && `ch:${c.volume}:${c.chapter_id}` !== chapter) return false;
       if (q && !`${c.card_id} ${c.volume} ${c.term} ${c.meaning} ${c.example}`.toLowerCase().includes(q)) return false;
       if (status === 'ng') return MODES.some(m => getStatus(c.card_id, m) === 'ng');
+      if (status === 'review') return isReviewFlagged(c.card_id);
       if (status === 'unseen') return MODES.some(m => getStatus(c.card_id, m) === 'unseen');
       if (status === 'ok') return MODES.every(m => getStatus(c.card_id, m) === 'ok');
       return true;
@@ -3198,6 +2745,7 @@ function doPost(e) {
       <div class="chip-row" id="listStatusChips">
         ${[
           { id: 'all', lbl: 'すべて' },
+          { id: 'review', lbl: '🚩 要復習' },
           { id: 'ng', lbl: '🎯 苦手あり' },
           { id: 'unseen', lbl: '🆕 未着手あり' },
           { id: 'ok', lbl: '✅ 4モード全習得' }
@@ -3228,7 +2776,7 @@ function doPost(e) {
     }
     wrap.innerHTML = header + filtered.map(c => `
       <div class="list-item" style="border-left-color:${getChapterColor(c.chapter_id)}" data-action="openDetail" data-id="${esc(c.card_id)}">
-        <div class="li-term"><span class="li-id">${esc(c.card_id)}・${esc(c.volume)}</span>${esc(c.term)}</div>
+        <div class="li-term"><span class="li-id">${esc(c.card_id)}・${esc(c.volume)}</span>${esc(c.term)}${isReviewFlagged(c.card_id) ? '<span class="li-flag">🚩要復習</span>' : ''}</div>
         <div class="li-dots">
           ${MODES.map(m => {
             const st = getStatus(c.card_id, m);
@@ -3242,11 +2790,13 @@ function doPost(e) {
   function openDetailModal(cardId) {
     const c = app.index.cardMap.get(cardId);
     if (!c) return;
+    const flagged = isReviewFlagged(c.card_id);
     $('detailModalBody').innerHTML = `
       <div class="modal-head">
         <div>
           <div style="font-size:11px;font-weight:800;color:${getChapterColor(c.chapter_id)}">${esc(c.card_id)} ・ ${esc(c.volume)} 第${c.chapter_id}章 ${esc(c.chapter_name)}</div>
-          <h3 style="margin:4px 0 0;font-size:17px">${esc(c.term)}</h3>
+          <h3 style="margin:4px 0 6px;font-size:17px">${esc(c.term)}</h3>
+          <button class="flag-btn${flagged ? ' active' : ''}" data-action="toggleReview" data-id="${esc(c.card_id)}">${flagged ? '🚩 要復習フラグ ON（タップで解除）' : '🏳️ 要復習フラグを立てる'}</button>
         </div>
         <button class="modal-close" data-action="closeModal" data-modal="detailModal">×</button>
       </div>
@@ -3308,7 +2858,7 @@ function doPost(e) {
 
       <div class="panel">
         <h3 class="section-title">
-          <span>📜 最新GASコード（v11.4対応）</span>
+          <span>📜 最新GASコード（v11.6・要復習フラグ対応）</span>
           <button class="btn btn-sm btn-dark" data-action="copyGasCode">📋 コピー</button>
         </h3>
         <div class="code-box">${esc(GAS_SOURCE_CODE)}</div>
@@ -3464,7 +3014,9 @@ function doPost(e) {
     },
     switchTab: el => switchTab(el.dataset.tab),
     startNg: () => startNgTraining(),
+    startReview: () => startReviewTraining(),
     startMix15: () => startMix15(),
+    toggleReview: el => toggleReviewFlag(el.dataset.id),
     startStudy: el => startStudy(el.dataset.mode, el.dataset.scope, { resume: true }),
     selectVolume: el => { app.selectedVolume = el.dataset.vol; renderHome(); },
     startChapter: el => startStudy(app.selectedMode, el.dataset.scope, { resume: true }),
